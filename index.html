@@ -1,0 +1,655 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 議事録 Pro - リアルタイム</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Outlined" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --primary: #2563eb;
+            --bg-main: #fcfcfc;
+            --border: #eef2f6;
+        }
+        body {
+            background-color: var(--bg-main);
+            font-family: 'Inter', 'Noto Sans JP', sans-serif;
+            color: #1e293b;
+            overflow: hidden;
+        }
+        .sidebar {
+            width: 260px;
+            background-color: #fff;
+            border-right: 1px solid var(--border);
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        .sidebar.collapsed {
+            width: 0;
+            transform: translateX(-100%);
+        }
+        .main-content {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+        }
+        .scroll-area {
+            overflow-y: auto;
+            height: 100%;
+            background: #fff;
+            border-radius: 12px;
+            padding: 2rem;
+            border: 1px solid var(--border);
+            box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+        }
+        
+        .summary-view h3 { 
+            font-weight: 700; 
+            font-size: 1.25rem; 
+            color: #0f172a; 
+            margin-top: 2rem; 
+            margin-bottom: 1rem; 
+            display: flex;
+            align-items: center;
+        }
+        .summary-view h3::before {
+            content: '';
+            display: inline-block;
+            width: 4px;
+            height: 1.25rem;
+            background: var(--primary);
+            margin-right: 12px;
+            border-radius: 2px;
+        }
+        .summary-view ul { list-style-type: none; padding-left: 0.5rem; }
+        .summary-view li { 
+            margin-bottom: 0.75rem; 
+            position: relative; 
+            padding-left: 1.5rem;
+            line-height: 1.7;
+        }
+        .summary-view li::before {
+            content: '•';
+            position: absolute;
+            left: 0;
+            color: #94a3b8;
+            font-weight: bold;
+        }
+
+        .ai-input-wrapper {
+            background: #fff;
+            border: 1px solid #e2e8f0;
+            border-radius: 50px;
+            padding: 4px 6px 4px 16px;
+            transition: border-color 0.2s;
+        }
+        .ai-input-wrapper:focus-within {
+            border-color: var(--primary);
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
+        }
+
+        .loader-dots span {
+            width: 8px;
+            height: 8px;
+            background: var(--primary);
+            border-radius: 50%;
+            display: inline-block;
+            animation: bounce 1.4s infinite ease-in-out both;
+        }
+        @keyframes bounce {
+            0%, 80%, 100% { transform: scale(0); }
+            40% { transform: scale(1.0); }
+        }
+
+        .drop-zone {
+            border: 2px dashed #e2e8f0;
+            border-radius: 12px;
+            background: #f8fafc;
+            transition: all 0.2s;
+        }
+        .drop-zone.drag-over {
+            border-color: var(--primary);
+            background: #eff6ff;
+            transform: scale(1.01);
+        }
+
+        .recording-pulse {
+            animation: pulse-red 1.5s infinite;
+        }
+        @keyframes pulse-red {
+            0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+            70% { box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+        }
+
+        .interim {
+            color: #94a3b8;
+            font-style: italic;
+        }
+    </style>
+</head>
+<body class="flex">
+
+    <!-- サイドバー -->
+    <aside id="sidebar" class="sidebar flex flex-col h-screen overflow-hidden">
+        <div class="p-6 border-b border-gray-50 flex justify-between items-center">
+            <span class="text-sm font-bold tracking-tighter text-gray-900 uppercase">履歴</span>
+            <button id="closeSidebarBtn" class="text-gray-400 hover:text-gray-600 transition">
+                <span class="material-icons-outlined text-xl">west</span>
+            </button>
+        </div>
+        <div id="historyList" class="flex-1 overflow-y-auto p-4 space-y-2">
+            <!-- 履歴 -->
+        </div>
+        <div class="p-6 border-t border-gray-50">
+            <button id="newSessionBtn" class="w-full py-2.5 bg-gray-900 text-white rounded-full hover:bg-gray-800 transition text-sm font-medium">
+                新規セッション
+            </button>
+        </div>
+    </aside>
+
+    <!-- メイン -->
+    <main class="main-content">
+        <header class="bg-white px-8 py-5 flex items-center justify-between border-b border-gray-100">
+            <div class="flex items-center space-x-4">
+                <button id="openSidebarBtn" class="p-2 hover:bg-gray-50 rounded-full hidden">
+                    <span class="material-icons-outlined text-gray-600">menu</span>
+                </button>
+                <input id="sessionTitle" type="text" placeholder="タイトルを入力..." class="text-xl font-bold border-none focus:ring-0 focus:outline-none w-96 placeholder-gray-300">
+            </div>
+            <div class="flex items-center space-x-3 text-xs text-gray-400 font-medium italic">
+                <span id="autoSaveIndicator">クラウドと同期中...</span>
+            </div>
+        </header>
+
+        <div class="flex-1 overflow-hidden flex flex-col">
+            <!-- コントロールエリア -->
+            <div class="px-8 py-6 grid grid-cols-1 md:grid-cols-3 gap-6 items-start">
+                <div class="col-span-1 flex items-center space-x-4 bg-white p-4 rounded-2xl border border-gray-100 shadow-sm">
+                    <button id="recordBtn" class="w-14 h-14 bg-red-50 text-red-500 rounded-full hover:bg-red-100 transition flex items-center justify-center relative">
+                        <span id="recordIcon" class="material-icons-outlined text-2xl">mic</span>
+                    </button>
+                    <div>
+                        <div id="recordTimer" class="text-lg font-mono font-medium">00:00:00</div>
+                        <div id="statusDetail" class="text-[10px] text-gray-400 uppercase tracking-widest font-bold mt-0.5">準備完了</div>
+                    </div>
+                </div>
+
+                <div class="col-span-2 relative">
+                    <div id="dropZone" class="drop-zone h-24 flex items-center justify-center space-x-3 group cursor-pointer">
+                        <div class="p-2 bg-white rounded-full shadow-sm pointer-events-none">
+                            <span class="material-icons-outlined text-gray-400">upload_file</span>
+                        </div>
+                        <div class="text-left pointer-events-none">
+                            <span class="block text-sm font-bold text-gray-700">音声ファイルをアップロード または ドラッグ</span>
+                            <span class="block text-[10px] text-gray-400 uppercase">mp3, wav, m4a, etc.</span>
+                        </div>
+                        <input type="file" id="fileInput" class="hidden" accept="audio/*">
+                    </div>
+                    
+                    <div id="fileActions" class="absolute inset-0 bg-white p-3 rounded-2xl border border-blue-100 flex items-center justify-between hidden">
+                        <div class="flex items-center space-x-4 flex-1 overflow-hidden">
+                            <div class="p-2 bg-blue-50 text-blue-500 rounded-lg">
+                                <span class="material-icons-outlined">audio_file</span>
+                            </div>
+                            <div class="min-w-0 flex-1">
+                                <div id="fileNameLabel" class="text-xs font-bold truncate text-gray-800 tracking-tight">ファイル名</div>
+                                <audio id="audioPlayer" controls class="h-8 mt-1 w-full"></audio>
+                            </div>
+                        </div>
+                        <button id="clearFileBtn" class="p-2 text-gray-300 hover:text-red-500 transition ml-2">
+                            <span class="material-icons-outlined">close</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- メインビュー -->
+            <div class="flex-1 px-8 pb-8 grid grid-cols-1 md:grid-cols-2 gap-8 overflow-hidden">
+                <div class="flex flex-col h-full overflow-hidden">
+                    <div class="flex justify-between items-center mb-3">
+                        <span class="text-[10px] font-black uppercase tracking-widest text-gray-400">文字起こし (リアルタイム)</span>
+                        <button id="copyTranscriptBtn" class="text-[10px] font-bold text-blue-600 uppercase hover:underline">コピー</button>
+                    </div>
+                    <div id="transcript" class="scroll-area text-[0.9rem] leading-relaxed text-gray-700">音声の入力を待っています...</div>
+                </div>
+
+                <div class="flex flex-col h-full overflow-hidden">
+                    <div class="flex flex-col mb-4 space-y-3">
+                        <div class="flex justify-between items-center">
+                            <span class="text-[10px] font-black uppercase tracking-widest text-gray-400">議事録</span>
+                            <button id="copySummaryBtn" class="text-[10px] font-bold text-blue-600 uppercase hover:underline">コピー</button>
+                        </div>
+                        <div class="ai-input-wrapper flex items-center">
+                            <input id="aiInstruction" type="text" placeholder="AIに修正を指示..." class="flex-1 text-sm bg-transparent focus:outline-none py-2">
+                            <button id="applyInstructionBtn" class="w-8 h-8 flex items-center justify-center bg-gray-900 text-white rounded-full hover:bg-black transition">
+                                <span class="material-icons-outlined text-sm">north</span>
+                            </button>
+                        </div>
+                    </div>
+                    <div id="summaryContent" class="scroll-area summary-view">
+                        <div class="h-full flex flex-col items-center justify-center text-center space-y-3 opacity-20">
+                            <span class="material-icons-outlined text-5xl">auto_awesome</span>
+                            <p class="text-sm">解析後に要約とアクションアイテムが生成されます</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <div id="toast" class="fixed bottom-8 left-1/2 -translate-x-1/2 bg-gray-900 text-white px-6 py-3 rounded-full shadow-xl text-sm font-medium transition-all duration-300 opacity-0 pointer-events-none z-50"></div>
+
+    <script type="module">
+        import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js';
+        import { getAuth, signInWithCustomToken, signInAnonymously, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js';
+        import { getFirestore, doc, setDoc, addDoc, updateDoc, collection, onSnapshot, query } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js';
+
+        const firebaseConfig = JSON.parse(__firebase_config);
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'minutes-tool-realtime';
+        const apiKey = ""; 
+
+        let currentSessionId = null;
+        let user = null;
+        let currentObjectUrl = null;
+        let autoSaveTimeout = null;
+
+        // 録音・リアルタイム文字起こし用
+        let mediaRecorder = null;
+        let audioChunks = [];
+        let startTime = null;
+        let timerInterval = null;
+        let recognition = null;
+        let finalTranscript = "";
+
+        const transcriptArea = document.getElementById('transcript');
+        const summaryArea = document.getElementById('summaryContent');
+        const sessionTitleInput = document.getElementById('sessionTitle');
+        const statusDetail = document.getElementById('statusDetail');
+        const fileActions = document.getElementById('fileActions');
+        const audioPlayer = document.getElementById('audioPlayer');
+        const fileInput = document.getElementById('fileInput');
+        const dropZone = document.getElementById('dropZone');
+        const recordBtn = document.getElementById('recordBtn');
+        const recordIcon = document.getElementById('recordIcon');
+        const recordTimer = document.getElementById('recordTimer');
+
+        // --- Speech Recognition Setup ---
+        const setupRecognition = () => {
+            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!SpeechRecognition) {
+                console.warn("Speech Recognition not supported in this browser.");
+                return null;
+            }
+            const recog = new SpeechRecognition();
+            recog.lang = 'ja-JP';
+            recog.continuous = true;
+            recog.interimResults = true;
+
+            recog.onresult = (event) => {
+                let interimTranscript = "";
+                for (let i = event.resultIndex; i < event.results.length; ++i) {
+                    if (event.results[i].isFinal) {
+                        finalTranscript += event.results[i][0].transcript + "。";
+                    } else {
+                        interimTranscript += event.results[i][0].transcript;
+                    }
+                }
+                transcriptArea.innerHTML = finalTranscript + '<span class="interim">' + interimTranscript + '</span>';
+                transcriptArea.scrollTop = transcriptArea.scrollHeight;
+                triggerAutoSave();
+            };
+
+            recog.onerror = (e) => {
+                console.warn("Recognition warning:", e.error);
+                // "no-speech"などの一時的なエラーでコンソールを汚さないよう調整
+                if (e.error === 'not-allowed') {
+                    showToast("マイクへのアクセスが許可されていません（またはブラウザの制限です）");
+                }
+            };
+
+            recog.onend = () => {
+                // 録音中であれば、認識が途切れても自動的に再開を試みる
+                if (mediaRecorder && mediaRecorder.state === 'recording') {
+                    try {
+                        recog.start();
+                    } catch (err) {
+                        console.warn("Could not restart recognition:", err);
+                    }
+                }
+            };
+
+            return recog;
+        };
+
+        // --- Utils ---
+        const getNowStr = () => {
+            const now = new Date();
+            const y = now.getFullYear();
+            const m = String(now.getMonth() + 1).padStart(2, '0');
+            const d = String(now.getDate()).padStart(2, '0');
+            const h = String(now.getHours()).padStart(2, '0');
+            const min = String(now.getMinutes()).padStart(2, '0');
+            return `${y}/${m}/${d} ${h}:${min} 会議`;
+        };
+
+        const formatTime = (ms) => {
+            const s = Math.floor(ms / 1000);
+            const hrs = Math.floor(s / 3600);
+            const mins = Math.floor((s % 3600) / 60);
+            const secs = s % 60;
+            return [hrs, mins, secs].map(v => String(v).padStart(2, '0')).join(':');
+        };
+
+        // --- Auth Setup ---
+        const initAuth = async () => {
+            try {
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+            } catch (err) { console.error("Auth Error:", err); }
+        };
+
+        onAuthStateChanged(auth, (userData) => {
+            user = userData;
+            if (user) loadHistory();
+        });
+        initAuth();
+
+        // --- Recording & Transcription ---
+        const startRecording = async () => {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                
+                // Audio Recording
+                mediaRecorder = new MediaRecorder(stream);
+                audioChunks = [];
+                mediaRecorder.ondataavailable = (e) => audioChunks.push(e.data);
+                mediaRecorder.onstop = async () => {
+                    const audioBlob = new Blob(audioChunks, { type: 'audio/wav' });
+                    const file = new File([audioBlob], `recording_${Date.now()}.wav`, { type: 'audio/wav' });
+                    handleFile(file, true); // true = 録音経由
+                    stream.getTracks().forEach(track => track.stop());
+                };
+
+                // Real-time Transcription
+                finalTranscript = "";
+                transcriptArea.innerHTML = "";
+                recognition = setupRecognition();
+                if (recognition) recognition.start();
+
+                mediaRecorder.start();
+                startTime = Date.now();
+                timerInterval = setInterval(() => {
+                    recordTimer.innerText = formatTime(Date.now() - startTime);
+                }, 1000);
+
+                recordBtn.classList.add('recording-pulse', 'bg-red-500', 'text-white');
+                recordBtn.classList.remove('bg-red-50', 'text-red-500');
+                recordIcon.innerText = 'stop';
+                statusDetail.innerText = "録音・文字起こし中";
+
+                if (!sessionTitleInput.value) {
+                    sessionTitleInput.value = getNowStr();
+                }
+                await saveData(false);
+            } catch (err) {
+                console.error("Recording error:", err);
+                showToast("マイクへのアクセスを許可してください");
+            }
+        };
+
+        const stopRecording = () => {
+            if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+                mediaRecorder.stop();
+                if (recognition) recognition.stop();
+                clearInterval(timerInterval);
+                recordBtn.classList.remove('recording-pulse', 'bg-red-500', 'text-white');
+                recordBtn.classList.add('bg-red-50', 'text-red-500');
+                recordIcon.innerText = 'mic';
+                statusDetail.innerText = "解析中...";
+            }
+        };
+
+        recordBtn.onclick = () => {
+            if (mediaRecorder && mediaRecorder.state === 'recording') {
+                stopRecording();
+            } else {
+                startRecording();
+            }
+        };
+
+        // --- File Handling ---
+        async function handleFile(file, fromRecording = false) {
+            if (!file.type.startsWith('audio/') && !['.mp3', '.wav', '.m4a', '.ogg', '.aac'].some(ext => file.name.toLowerCase().endsWith(ext))) {
+                showToast("音声ファイルを選択してください");
+                return;
+            }
+
+            if (!sessionTitleInput.value) {
+                sessionTitleInput.value = getNowStr();
+            }
+
+            if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+            currentObjectUrl = URL.createObjectURL(file);
+            
+            document.getElementById('fileNameLabel').innerText = file.name;
+            fileActions.classList.remove('hidden');
+            audioPlayer.src = currentObjectUrl;
+            audioPlayer.load();
+
+            showToast(fromRecording ? "高精度解析を開始します..." : "解析を開始します...");
+            showLoading('summary');
+            if (!fromRecording) showLoading('transcript');
+            statusDetail.innerText = "AI解析中...";
+
+            await saveData(false);
+
+            const reader = new FileReader();
+            reader.onload = async (e) => {
+                const base64Data = e.target.result.split(',')[1];
+                await runAI(base64Data, file.type || 'audio/mpeg');
+            };
+            reader.readAsDataURL(file);
+        }
+
+        async function runAI(base64Data, mimeType, customPrompt = null) {
+            const isCustom = !!customPrompt;
+            const currentTranscript = transcriptArea.innerText;
+
+            const prompt = customPrompt 
+                ? `以下の内容を元に指示を実行してください：【${customPrompt}】\n出力はMarkdown形式、見出しは###を使用してください。\n\n内容：\n${currentTranscript}`
+                : `会議音声を解析し、以下のJSON形式で返してください。
+                   {"transcription": "話者分離を意識した、より正確な文字起こし全文", 
+                    "minutes": "### 要約\\n・内容...\\n### アクションアイテム\\n・内容..."}`;
+
+            try {
+                const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        contents: [{
+                            parts: [
+                                { text: prompt },
+                                ...(isCustom ? [] : [{ inlineData: { mimeType, data: base64Data } }])
+                            ]
+                        }],
+                        generationConfig: { 
+                            responseMimeType: isCustom ? "text/plain" : "application/json" 
+                        }
+                    })
+                });
+
+                if (!response.ok) throw new Error("API Error");
+
+                const result = await response.json();
+                const rawText = result.candidates[0].content.parts[0].text;
+                
+                if (isCustom) {
+                    summaryArea.innerHTML = formatOutput(rawText);
+                } else {
+                    const output = JSON.parse(rawText);
+                    transcriptArea.innerText = output.transcription;
+                    summaryArea.innerHTML = formatOutput(output.minutes);
+                }
+                statusDetail.innerText = "完了";
+                showToast("AI解析完了");
+                await saveData(false);
+            } catch (err) {
+                console.error("AI Error:", err);
+                statusDetail.innerText = "エラー";
+                showToast("解析に失敗しました。");
+            }
+        }
+
+        // --- Data Persistence ---
+        async function saveData(isManual = false) {
+            if (!user) return;
+            const title = sessionTitleInput.value.trim() || getNowStr();
+            const transcript = transcriptArea.innerText;
+            const summary = summaryArea.innerHTML;
+            
+            const data = {
+                title,
+                transcript,
+                summary,
+                updatedAt: Date.now()
+            };
+
+            try {
+                if (currentSessionId) {
+                    await updateDoc(doc(db, 'artifacts', appId, 'users', user.uid, 'minutes', currentSessionId), data);
+                } else {
+                    const res = await addDoc(collection(db, 'artifacts', appId, 'users', user.uid, 'minutes'), { ...data, createdAt: Date.now() });
+                    currentSessionId = res.id;
+                }
+            } catch (err) { console.error("Save error:", err); }
+        }
+
+        const triggerAutoSave = () => {
+            clearTimeout(autoSaveTimeout);
+            autoSaveTimeout = setTimeout(() => saveData(false), 2000);
+        };
+        sessionTitleInput.addEventListener('input', triggerAutoSave);
+
+        function loadHistory() {
+            const q = collection(db, 'artifacts', appId, 'users', user.uid, 'minutes');
+            onSnapshot(q, (snap) => {
+                const list = document.getElementById('historyList');
+                list.innerHTML = "";
+                const docs = [];
+                snap.forEach(d => docs.push({ id: d.id, ...d.data() }));
+                docs.sort((a, b) => b.updatedAt - a.updatedAt);
+
+                docs.forEach(data => {
+                    const item = document.createElement('div');
+                    const isActive = data.id === currentSessionId;
+                    item.className = `p-3 rounded-xl cursor-pointer transition ${isActive ? 'bg-blue-50 text-blue-600 ring-1 ring-blue-100' : 'hover:bg-gray-50'}`;
+                    item.innerHTML = `
+                        <div class="text-xs font-bold truncate">${data.title}</div>
+                        <div class="text-[9px] opacity-40 mt-1">${new Date(data.updatedAt).toLocaleString('ja-JP')}</div>
+                    `;
+                    item.onclick = () => {
+                        currentSessionId = data.id;
+                        sessionTitleInput.value = data.title;
+                        transcriptArea.innerText = data.transcript;
+                        summaryArea.innerHTML = data.summary;
+                        fileActions.classList.add('hidden');
+                        audioPlayer.src = "";
+                        statusDetail.innerText = "閲覧";
+                        recordTimer.innerText = "00:00:00";
+                    };
+                    list.appendChild(item);
+                });
+            }, (err) => console.error("Snapshot error:", err));
+        }
+
+        // --- UI Utils ---
+        const formatOutput = (text) => {
+            return text
+                .replace(/^### (.*$)/gim, '<h3>$1</h3>')
+                .replace(/^#+ (.*$)/gim, '<h3>$1</h3>')
+                .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+                .replace(/^\* (.*$)/gim, '<li>$1</li>')
+                .replace(/^- (.*$)/gim, '<li>$1</li>')
+                .replace(/(<li>.*<\/li>)/sim, '<ul>$1</ul>')
+                .replace(/\n/g, '<br>');
+        };
+
+        const showLoading = (target) => {
+            const loader = `<div class="flex flex-col items-center justify-center h-full space-y-4"><div class="loader-dots"><span></span><span></span><span></span></div><p class="text-[10px] font-black uppercase tracking-[0.2em] text-gray-300">AI解析中...</p></div>`;
+            if (target === 'both' || target === 'transcript') transcriptArea.innerHTML = loader;
+            if (target === 'both' || target === 'summary') summaryArea.innerHTML = loader;
+        };
+
+        const showToast = (m) => {
+            const t = document.getElementById('toast');
+            t.innerText = m; t.classList.remove('opacity-0');
+            setTimeout(() => t.classList.add('opacity-0'), 3000);
+        };
+
+        // --- Event Listeners ---
+        dropZone.addEventListener('dragover', (e) => { e.preventDefault(); e.stopPropagation(); dropZone.classList.add('drag-over'); });
+        dropZone.addEventListener('dragleave', (e) => { e.preventDefault(); e.stopPropagation(); dropZone.classList.remove('drag-over'); });
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault(); e.stopPropagation(); dropZone.classList.remove('drag-over');
+            const files = e.dataTransfer.files;
+            if (files && files.length > 0) handleFile(files[0]);
+        });
+        dropZone.onclick = () => fileInput.click();
+        fileInput.onchange = e => { if (e.target.files[0]) handleFile(e.target.files[0]); };
+
+        document.getElementById('newSessionBtn').onclick = async () => {
+            currentSessionId = null;
+            if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+            currentObjectUrl = null;
+            transcriptArea.innerText = "音声の入力を待っています...";
+            summaryArea.innerHTML = '<div class="h-full flex flex-col items-center justify-center text-center opacity-20"><span class="material-icons-outlined text-5xl">auto_awesome</span><p class="text-sm">解析後に要約とアクションアイテムが生成されます</p></div>';
+            fileActions.classList.add('hidden');
+            audioPlayer.src = "";
+            sessionTitleInput.value = "";
+            statusDetail.innerText = "準備完了";
+            recordTimer.innerText = "00:00:00";
+            showToast("新しいセッション");
+        };
+
+        document.getElementById('clearFileBtn').onclick = () => {
+            fileActions.classList.add('hidden');
+            audioPlayer.src = "";
+            if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+            currentObjectUrl = null;
+        };
+
+        document.getElementById('closeSidebarBtn').onclick = () => {
+            document.getElementById('sidebar').classList.add('collapsed');
+            document.getElementById('openSidebarBtn').classList.remove('hidden');
+        };
+        document.getElementById('openSidebarBtn').onclick = () => {
+            document.getElementById('sidebar').classList.remove('collapsed');
+            document.getElementById('openSidebarBtn').classList.add('hidden');
+        };
+
+        document.getElementById('applyInstructionBtn').onclick = () => {
+            const cmd = document.getElementById('aiInstruction').value.trim();
+            if (!cmd) return;
+            showLoading('summary');
+            runAI(null, null, cmd);
+            document.getElementById('aiInstruction').value = "";
+        };
+
+        const copy = t => {
+            const el = document.createElement('textarea'); el.value = t; document.body.appendChild(el); el.select();
+            document.execCommand('copy'); document.body.removeChild(el); showToast("コピーしました");
+        };
+        document.getElementById('copyTranscriptBtn').onclick = () => copy(transcriptArea.innerText);
+        document.getElementById('copySummaryBtn').onclick = () => copy(summaryArea.innerText);
+    </script>
+</body>
+</html>
